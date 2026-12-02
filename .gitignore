@@ -244,3 +244,8 @@ dmypy.json
 
 # Visual Studio
 *.vscode
+# mini_holdem generated files
+mini_holdem/*.pkl
+mini_holdem/*.pkl.tmp
+mini_holdem/.session.json
+__pycache__/
