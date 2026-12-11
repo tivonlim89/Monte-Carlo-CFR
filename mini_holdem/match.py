@@ -162,21 +162,135 @@ def run(hands, opponent, deals, strategy, pct):
             "showdowns": showdowns, "biggest": biggest}
 
 
+def lag(s, deal, pct, rng=random):
+    """Loose-aggressive: plays ~50% of hands, raises a lot, bluffs often."""
+    acts = legal_actions(s)
+    p = s[4]
+    tc = to_call(s)
+    if s[0] == 0:
+        q = pct[deal[0][p]]
+        if facing_allin(s):
+            return "c" if q < 0.20 else pick(acts, "f")
+        if preflop_raiser(s) is None:
+            return pick(acts, "p", "h", "c") if q < 0.50 else (pick(acts, "f") if tc > 0 else "c")
+        if q < 0.20:
+            return pick(acts, "p", "a", "c")
+        if q < 0.50:
+            return "c"
+        return pick(acts, "f")
+    b = deal[1][p][s[0] - 1]
+    if facing_allin(s):
+        return "c" if b >= 6 else "f"
+    if b >= 9:
+        return pick(acts, "p", "a", "c")
+    if tc == 0:
+        return pick(acts, "p", "h", "c") if (b >= 6 or rng.random() < 0.6) else "c"
+    if b >= 4:
+        return "c"
+    return pick(acts, "f")
+
+
+def station(s, deal, pct):
+    """Calling station: never folds, never raises."""
+    return "c"
+
+
+TACTICS = {"NIT": nit, "TAG": tag, "LAG": lag, "Station": station}
+
+
+class Switcher:
+    """Changes to a different, randomly chosen tactic every 2 hands."""
+
+    def __init__(self, names, every=2, seed=99):
+        self.names = names
+        self.every = every
+        self.rng = random.Random(seed)
+        self.current = self.rng.choice(names)
+        self.log = []
+
+    def new_hand(self, h):
+        if h > 0 and h % self.every == 0:
+            self.current = self.rng.choice([n for n in self.names if n != self.current])
+        self.log.append(self.current)
+
+    def __call__(self, s, deal, pct):
+        return TACTICS[self.current](s, deal, pct)
+
+
+def run_tracked(hands, opponent, deals, strategy, pct):
+    """Like run(), also returning the per-hand results for breakdowns."""
+    results = []
+    for h in range(hands):
+        if hasattr(opponent, "new_hand"):
+            opponent.new_hand(h)
+        r, _, _ = play_hand(random.choice(deals), h % 2, strategy, opponent, pct)
+        results.append(r)
+    return results
+
+
+def summary(results):
+    n = len(results)
+    mean = sum(results) / n
+    var = sum((x - mean) ** 2 for x in results) / max(1, n - 1)
+    return 100 * mean / BB, 1.96 * 100 * (var / n) ** 0.5 / BB
+
+
+def fresh_deals(n, thresholds, seed=777):
+    """Brand-new deals never used in training, bucketed with the training thresholds."""
+    import multiprocessing as mp
+    from build_pool import _make_deals, bucket_of
+    jobs = [(min(500, n - i), seed + i, 64) for i in range(0, n, 500)]
+    with mp.Pool(os.cpu_count() or 1) as pool:
+        raw = [d for part in pool.map(_make_deals, jobs) for d in part]
+    return [(d[2], [[bucket_of(d[3][p][k], thresholds[k]) for k in range(3)] for p in (0, 1)], d[4])
+            for d in raw]
+
+
+def line(name, results):
+    bb, ci = summary(results)
+    return f"{name:28s} {len(results):>7,} hands  {bb:+6.1f} BB/100  (±{ci:.1f})"
+
+
 def main():
     hands = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 2026
+    mode = sys.argv[3] if len(sys.argv) > 3 else "nit-tag"
     with open(POOL_PATH, "rb") as f:
-        deals = pickle.load(f)["deals"]
+        pool = pickle.load(f)
+    deals = pool["deals"]
     with open(STRATEGY_PATH, "rb") as f:
         strategy = pickle.load(f)["strategy"]
     pct = preflop_percentiles()
-    for name, opp in (("NIT", nit), ("TAG", tag)):
+    if mode == "nit-tag":
+        for name, opp in (("NIT", nit), ("TAG", tag)):
+            random.seed(seed)
+            r = run(hands, opp, deals, strategy, pct)
+            print(f"{name}: {hands} hands | bot {r['chips']:+d} chips = {r['bb100']:+.1f} BB/100 "
+                  f"(±{1.96 * r['se_bb100']:.1f} 95% CI) | bot won {r['won']}, lost {r['lost']}, "
+                  f"split {r['split']} | showdowns {r['showdowns']} | biggest pot result "
+                  f"{r['biggest'][0]:+d} (hand #{r['biggest'][1]})")
+        return
+    if mode == "leakcheck":
         random.seed(seed)
-        r = run(hands, opp, deals, strategy, pct)
-        print(f"{name}: {hands} hands | bot {r['chips']:+d} chips = {r['bb100']:+.1f} BB/100 "
-              f"(±{1.96 * r['se_bb100']:.1f} 95% CI) | bot won {r['won']}, lost {r['lost']}, "
-              f"split {r['split']} | showdowns {r['showdowns']} | biggest pot result "
-              f"{r['biggest'][0]:+d} (hand #{r['biggest'][1]})")
+        mirror = run_tracked(hands, lambda s, d, p: bot(s, d, strategy), deals, strategy, pct)
+        print(line("Bot vs itself (pool deals)", mirror))
+        new = fresh_deals(20_000, pool["thresholds"])
+        print(f"Generated {len(new):,} fresh deals not used in training")
+        for name in ("NIT", "TAG"):
+            random.seed(seed)
+            print(line(f"{name} on training deals", run_tracked(hands, TACTICS[name], deals, strategy, pct)))
+            random.seed(seed)
+            print(line(f"{name} on FRESH deals", run_tracked(hands, TACTICS[name], new, strategy, pct)))
+        return
+    if mode == "switcher":
+        new = fresh_deals(20_000, pool["thresholds"], seed=seed * 1000)
+        random.seed(seed)
+        sw = Switcher(list(TACTICS))
+        res = run_tracked(hands, sw, new, strategy, pct)
+        print(line("Switcher (all hands)", res))
+        for name in TACTICS:
+            part = [r for r, t in zip(res, sw.log) if t == name]
+            print(line(f"  while playing {name}", part))
 
 
 if __name__ == "__main__":
