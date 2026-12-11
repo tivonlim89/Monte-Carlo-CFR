@@ -45,6 +45,17 @@ python3 play.py act c             # f fold, c check/call, h half pot, p pot, a a
 
 `pool.pkl`, `strategy.pkl` and `.session.json` are generated files and are not committed.
 
+## All-in bot
+
+`allin_bot.py` is a bot that goes all-in every time it is its turn (and calls when it
+is already all-in). Every hand therefore ends preflop, so it needs no `pool.pkl` and no
+training. It plays against NIT, TAG, LAG and Station from `match.py`, and against the
+trained MCCFR bot if `strategy.pkl` exists:
+
+```bash
+python3 allin_bot.py 20000      # hands per opponent, result in BB/100 for the all-in bot
+```
+
 ## Browser UI
 
 `ui/index.html` is a single-page table to play against the bot in the browser, with a
