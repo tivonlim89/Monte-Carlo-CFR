@@ -249,3 +249,4 @@ mini_holdem/*.pkl
 mini_holdem/*.pkl.tmp
 mini_holdem/.session.json
 __pycache__/
+__pycache__/
