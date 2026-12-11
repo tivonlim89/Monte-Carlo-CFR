@@ -167,10 +167,31 @@ def play_hand(seats, deck, stack=100, variant="plain"):
             hole = [hole[0] + [deck[10]], hole[1] + [deck[11]]]
 
     last_street = 0
+    sides = [None, None]
     for street in range(4):
         board = board_all[:BOARD_LEN[street]]
         if street > 0:
             street_bet[:] = [0, 0]
+        if street == 3 and variant == "seesaw":
+            for q in (0, 1):
+                seat = seats[q]
+                side = "high"
+                if hasattr(seat.bot, "seesaw") and not seat.stopped:
+                    sst = {"hand": seat.hand_no, "hole": cstr(hole[q]), "board": cstr(board_all),
+                           "pot": contrib[0] + contrib[1], "button": q == 0, "variant": variant}
+                    ok, res_, late = seat.call("seesaw", sst)
+                    if not ok:
+                        seat.crashes += 1
+                        seat.fault("seesaw crash", sst)
+                    elif late:
+                        seat.late += 1
+                        seat.fault("seesaw late", sst, res_)
+                    elif res_ in ("high", "low"):
+                        side = res_
+                    else:
+                        seat.illegal += 1
+                        seat.fault("seesaw invalid", sst, res_)
+                sides[q] = side
         need = [True, True]
         p = 0 if street == 0 else 1
         last_raise = BB
@@ -194,6 +215,8 @@ def play_hand(seats, deck, stack=100, variant="plain"):
                      "my_stack": stacks[p], "opp_stack": stacks[opp], "legal": legal,
                      "history": [[h[0], "me" if h[1] == p else "opp", h[2], h[3]] for h in history],
                      "clock_ms": round(seat.bank * 1000, 1), "button": p == 0, "variant": variant}
+            if sides[0] is not None:
+                state["my_side"], state["opp_side"] = sides[p], sides[opp]
             if variant == "bazaar":
                 state.update({"market": cstr(market), "my_pick": picks[p], "opp_pick": picks[opp],
                               "clash": clash})
@@ -227,7 +250,7 @@ def play_hand(seats, deck, stack=100, variant="plain"):
                 history.append((STREET_NAMES[street], p, "fold", 0))
                 lost = contrib[p]  # the folder loses what it put in
                 res = (lost, -lost) if opp == 0 else (-lost, lost)
-                _end(seats, res, False, board, hole, picks, clash)
+                _end(seats, res, False, board, hole, picks, clash, sides)
                 return res
             if a == "call":
                 history.append((STREET_NAMES[street], p, "call", put(p, to_call)))
@@ -247,14 +270,19 @@ def play_hand(seats, deck, stack=100, variant="plain"):
     v0 = evaluate(hole[0] + board_all)
     v1 = evaluate(hole[1] + board_all)
     matched = min(contrib)
+    if sides[0] is not None and sides[0] != sides[1]:
+        v0 = v1
+    elif sides[0] == "low":
+        v0, v1 = -v0, -v1
     res = (0, 0) if v0 == v1 else ((matched, -matched) if v0 > v1 else (-matched, matched))
-    _end(seats, res, True, board_all, hole, picks, clash)
+    _end(seats, res, True, board_all, hole, picks, clash, sides)
     return res
 
 
-def _end(seats, res, showdown, board, hole, picks, clash):
+def _end(seats, res, showdown, board, hole, picks, clash, sides=(None, None)):
     for p in (0, 1):
-        seats[p].call("on_hand_end", {"hand": seats[p].hand_no, "delta": res[p], "showdown": showdown,
+        extra = {"my_side": sides[p], "opp_side": sides[1 - p]} if sides[0] is not None else {}
+        seats[p].call("on_hand_end", {**extra, "hand": seats[p].hand_no, "delta": res[p], "showdown": showdown,
                                      "board": cstr(board), "opp_hole": cstr(hole[1 - p]) if showdown else None,
                                      "my_pick": picks[p], "opp_pick": picks[1 - p], "clash": clash},
                       counts_as_decision=False)
