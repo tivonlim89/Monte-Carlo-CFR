@@ -23,3 +23,17 @@ python3 play.py act c             # f fold, c check/call, h half pot, p pot, a a
 ```
 
 `pool.pkl`, `strategy.pkl` and `.session.json` are generated files and are not committed.
+
+## Browser UI
+
+`ui/index.html` is a single-page table to play against the bot in the browser, with a
+running score, the bot's action probabilities for every decision, and a test mode
+(show the bot's cards, show its decisions live). The game rules and hand evaluator are
+ported to JavaScript and checked against the Python versions.
+
+```bash
+python3 export_ui.py                      # after training: strategy.pkl -> ui/strategy.json
+cd ui && python3 -m http.server 8000      # then open http://localhost:8000
+```
+
+Keys: F fold, C check/call, H ½ pot, P pot, A all-in, N or Enter next hand.
