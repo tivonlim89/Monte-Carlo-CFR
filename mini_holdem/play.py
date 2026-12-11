@@ -8,7 +8,6 @@
 The bot plays the average strategy from strategy.pkl. It sees only its own
 cards and the board, bucketed exactly as in training.
 """
-import bisect
 import json
 import os
 import pickle
@@ -16,6 +15,7 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from abstraction import N_EQ, decode, human_adjust, post_bucket  # noqa: E402
 from cards import (DECK, cards_str, equity, evaluate, hand_name,  # noqa: E402
                    preflop_class, preflop_class_name)
 from game import (ACTION_NAMES, BB, STACK, STREETS, action_amount,  # noqa: E402
@@ -54,7 +54,22 @@ def bot_bucket(hand, street, thresholds):
         return preflop_class(hole)
     board = hand["board"][:BOARD_LEN[street]]
     eq = equity(hole, board, 1500)
-    return bisect.bisect_right(thresholds[street - 1], eq)
+    return post_bucket(eq, hole, board, thresholds[street - 1])
+
+
+def neighbours(street, bucket):
+    """Buckets to borrow from for an unseen history, closest first.
+    Preflop: neighbouring classes. Postflop: same board features, nearby equity."""
+    if street == 0:
+        for d in range(1, 169):
+            yield bucket - d
+            yield bucket + d
+        return
+    e, thr, scare, imp = decode(bucket)
+    for d in range(1, N_EQ):
+        for e2 in (e - d, e + d):
+            if 0 <= e2 < N_EQ:
+                yield ((e2 * 3 + thr) * 2 + scare) * 2 + imp
 
 
 def bot_policy(hand, s, strategy, thresholds):
@@ -63,17 +78,16 @@ def bot_policy(hand, s, strategy, thresholds):
     bucket = bot_bucket(hand, street, thresholds)
     entry = strategy.get(f"{street}.{bucket}|{hist}")
     if entry is None:  # unseen history: borrow the closest bucket with this history
-        n = 168 if street == 0 else len(thresholds[0])
-        for d in range(1, n + 1):
-            for b in (bucket - d, bucket + d):
-                entry = strategy.get(f"{street}.{b}|{hist}")
-                if entry:
-                    break
+        for b in neighbours(street, bucket):
+            entry = strategy.get(f"{street}.{b}|{hist}")
             if entry:
                 break
     if entry is None or entry[0] != acts:
         return acts, [1.0 / len(acts)] * len(acts), bucket
-    return acts, entry[1], bucket
+    probs = entry[1]
+    if street > 0:  # assume a human's all-in on a scary board is usually real
+        probs = human_adjust(s, bucket, acts, probs, STACK)
+    return acts, probs, bucket
 
 
 def describe(s, a):

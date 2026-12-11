@@ -135,6 +135,7 @@ h1{font:700 clamp(30px,4vw,44px)/1.05 "Barlow Condensed",sans-serif;letter-spaci
         <h2>Testmodus</h2>
         <label><input type="checkbox" id="optCards"> Bot-Karten offen zeigen</label>
         <label><input type="checkbox" id="optLive"> Bot-Entscheidungen sofort zeigen</label>
+        <label><input type="checkbox" id="optHuman"> Bei deinem All-in auf gefährlichem Board seltener callen</label>
         <details><summary>Handverlauf</summary><ol class="log" id="log"></ol></details>
       </section>
     </aside>
@@ -193,6 +194,31 @@ function preflopClass(h) {
   if (hi === lo) return hi * 13 + hi;
   return (h[0] & 3) === (h[1] & 3) ? hi * 13 + lo : lo * 13 + hi;
 }
+// ---- board-aware abstraction v2 (port of abstraction.py) ----
+let NEQ = 10, PRIOR = .35;
+function straightPossible(ranks) {
+  const rs = new Set(ranks); if (rs.has(12)) rs.add(-1);
+  for (let lo = -1; lo < 9; lo++) { let n = 0; for (let r = lo; r < lo + 5; r++) if (rs.has(r)) n++; if (n >= 3) return true; }
+  return false;
+}
+function threat(board) {
+  const r = board.map(c => c >> 2), su = board.map(c => c & 3); let t = 0;
+  if (new Set(r).size < r.length) t++;
+  if (Math.max(...[0, 1, 2, 3].map(x => su.filter(y => y === x).length)) >= 3) t++;
+  if (straightPossible(r)) t++;
+  return Math.min(t, 2);
+}
+const cat = cs => Math.floor(evaluate(cs) / 16 ** 5);
+function features(hole, board) {
+  const thr = threat(board), scare = board.length > 3 && thr > threat(board.slice(0, -1)) ? 1 : 0;
+  return [thr, scare, cat(hole.concat(board)) > cat(board) ? 1 : 0];
+}
+const decode = b => [Math.floor((b >> 2) / 3), (b >> 2) % 3, (b >> 1) & 1, b & 1];
+function* neighbours(street, b) {
+  if (street === 0) { for (let d = 1; d < 169; d++) { yield b - d; yield b + d; } return; }
+  const [e, thr, sc, imp] = decode(b);
+  for (let d = 1; d < NEQ; d++) for (const e2 of [e - d, e + d]) if (e2 >= 0 && e2 < NEQ) yield ((e2 * 3 + thr) * 2 + sc) * 2 + imp;
+}
 function className(c) { const r = Math.floor(c / 13), k = c % 13; return r === k ? RANKS[r] + RANKS[r] : r > k ? RANKS[r] + RANKS[k] + "s" : RANKS[k] + RANKS[r] + "o"; }
 
 // ---- game rules (port of game.py) ----
@@ -234,17 +260,23 @@ function botBucket(h, street) {
   if (street === 0) return preflopClass(hole);
   if (h.buckets[street] == null) {
     const eq = equity(hole, h.board.slice(0, BOARD_LEN[street]), 1500);
-    h.buckets[street] = TH[street - 1].filter(t => t <= eq).length;
+    const e = TH[street - 1].filter(t => t <= eq).length, [thr, sc, imp] = features(hole, h.board.slice(0, BOARD_LEN[street]));
+    h.buckets[street] = ((e * 3 + thr) * 2 + sc) * 2 + imp;
   }
   return h.buckets[street];
 }
 function botPolicy(h, s) {
-  const acts = legal(s), b = botBucket(h, s.street), n = s.street === 0 ? 168 : TH[0].length;
+  const acts = legal(s), b = botBucket(h, s.street);
   let e = STRAT[`${s.street}.${b}|${s.hist}`];
-  for (let d = 1; !e && d <= n; d++) e = STRAT[`${s.street}.${b - d}|${s.hist}`] || STRAT[`${s.street}.${b + d}|${s.hist}`];
+  for (const nb of neighbours(s.street, b)) { if (e) break; e = STRAT[`${s.street}.${nb}|${s.hist}`]; }
   if (!e || e.length !== acts.length) return { acts, probs: acts.map(() => 1 / acts.length), bucket: b };
-  const sum = e.reduce((x, y) => x + y, 0);
-  return { acts, probs: e.map(x => x / sum), bucket: b };
+  const sum = e.reduce((x, y) => x + y, 0), probs = e.map(x => x / sum);
+  let human = false;
+  if (st.opt.human && s.street > 0 && acts.includes("f") && s.c[1 - s.p] === STACK) {
+    const [, thr, , imp] = decode(b);
+    if (thr && !imp) { const ci = acts.indexOf("c"), fi = acts.indexOf("f"), m = probs[ci] * (1 - PRIOR); probs[ci] -= m; probs[fi] += m; human = true; }
+  }
+  return { acts, probs, bucket: b, human };
 }
 
 // ---- labels ----
@@ -262,7 +294,7 @@ function label(h, s, a) {
 const NAMES = { f: "Fold", c: "Check/Call", h: "½ Pot", p: "Pot", a: "All-in" };
 
 // ---- state ----
-let st = { stats: { hands: 0, chips: 0, curve: [0] }, hand: null, opt: { cards: false, live: false } };
+let st = { stats: { hands: 0, chips: 0, curve: [0] }, hand: null, opt: { cards: false, live: false, human: true } };
 let busy = false;
 
 function newHand() {
@@ -300,7 +332,7 @@ function botTurn() {
   setTimeout(() => {
     const pol = botPolicy(h, h.s);
     let x = Math.random(), i = 0; while (i < pol.acts.length - 1 && (x -= pol.probs[i]) > 0) i++;
-    h.dec.push({ street: h.s.street, bucket: pol.bucket, acts: pol.acts, probs: pol.probs, pick: i });
+    h.dec.push({ street: h.s.street, bucket: pol.bucket, acts: pol.acts, probs: pol.probs, pick: i, human: pol.human });
     step(h, pol.acts[i], h.bot); busy = false; render(); botTurn();
   }, 650);
 }
@@ -341,9 +373,14 @@ function render() {
   drawCurve();
   // analysis
   const decs = done || st.opt.live ? h.dec : [];
-  $("analysis").innerHTML = decs.length ? decs.map(d => `<div class="dec"><p><b>${STREETS[d.street]}</b> · ${d.street ? `Handstärke Stufe ${d.bucket + 1} von 12` : `Starthand ${className(d.bucket)}`}</p>${d.acts.map((a, i) => `<div class="bar${i === d.pick ? " pick" : ""}"><span>${NAMES[a]}${i === d.pick ? " ✓" : ""}</span><i><em style="width:${(100 * d.probs[i]).toFixed(1)}%"></em></i><span>${Math.round(100 * d.probs[i])} %</span></div>`).join("")}</div>`).join("")
+  $("analysis").innerHTML = decs.length ? decs.map(d => `<div class="dec"><p><b>${STREETS[d.street]}</b> · ${describeBucket(d)}</p>${d.acts.map((a, i) => `<div class="bar${i === d.pick ? " pick" : ""}"><span>${NAMES[a]}${i === d.pick ? " ✓" : ""}</span><i><em style="width:${(100 * d.probs[i]).toFixed(1)}%"></em></i><span>${Math.round(100 * d.probs[i])} %</span></div>`).join("")}</div>`).join("")
     : `<p class="empty">${h.dec.length && !done ? "Die Entscheidungen des Bots siehst du nach der Hand. Für sofortige Anzeige aktiviere den Testmodus." : "Nach jeder Hand siehst du hier, mit welcher Wahrscheinlichkeit der Bot jede Aktion gewählt hätte."}</p>`;
   $("log").innerHTML = h.log.map(l => `<li>${l}</li>`).join("");
+}
+function describeBucket(d) {
+  if (!d.street) return `Starthand ${className(d.bucket)}`;
+  const [e, thr, sc, imp] = decode(d.bucket);
+  return `Stärke ${e + 1} von ${NEQ} · ${["Board harmlos", "Board gefährlich", "Board sehr gefährlich"][thr]}${sc ? " · Schreckkarte" : ""} · ${imp ? "eigene Karten zählen" : "nur das Board spielt"}${d.human ? " · Call gesenkt, weil ein All-in hier meist echt ist" : ""}`;
 }
 function drawCurve() {
   const el = $("curve"), W = el.clientWidth, H = el.clientHeight, pts = st.stats.curve;
@@ -367,6 +404,7 @@ document.addEventListener("keydown", e => {
 });
 $("optCards").addEventListener("change", e => { st.opt.cards = e.target.checked; render(); });
 $("optLive").addEventListener("change", e => { st.opt.live = e.target.checked; render(); });
+$("optHuman").addEventListener("change", e => { st.opt.human = e.target.checked; save(); });
 $("resetArea").addEventListener("click", e => {
   const a = e.target.closest("button")?.dataset.r ?? (e.target.id === "resetBtn" ? "ask" : null);
   if (a === "ask") $("resetArea").innerHTML = `<div class="confirm">Bilanz wirklich zurücksetzen? <button class="danger" data-r="yes">Zurücksetzen</button><button data-r="no">Abbrechen</button></div>`;
@@ -382,13 +420,14 @@ async function load() {
   for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length;
     $("loadmsg").textContent = `Strategie wird geladen … ${(got / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`; }
   const data = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
-  STRAT = data.s; TH = data.thresholds;
+  STRAT = data.s; TH = data.thresholds; NEQ = data.n_eq ?? 12; PRIOR = data.human_prior ?? .35;
   $("meta").textContent = `No-Limit Hold'em · 40 Chips Stack (20 BB) · Blinds 1/2 · Bot trainiert mit ${(data.iterations / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Mio. Iterationen`;
 }
 function start(saved) {
   try { const s = JSON.parse(localStorage.getItem("hu-bot") || "null"); if (s) { st.stats = s.stats; st.opt = s.opt; } } catch (e) {}
   if (saved && saved.stats) st = saved;
-  $("optCards").checked = st.opt.cards; $("optLive").checked = st.opt.live;
+  st.opt.human ??= true;
+  $("optCards").checked = st.opt.cards; $("optLive").checked = st.opt.live; $("optHuman").checked = st.opt.human;
   load().then(() => {
     $("loading").hidden = true; $("game").hidden = false;
     if (st.hand && !st.hand.s.term) { render(); botTurn(); } else newHand();

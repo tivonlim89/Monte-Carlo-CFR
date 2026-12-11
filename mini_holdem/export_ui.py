@@ -10,6 +10,9 @@ Usage: python export_ui.py
 import json
 import os
 import pickle
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -25,7 +28,8 @@ def main():
         if max(pct) == 0:
             continue
         s[key] = pct
-    out = {"iterations": data["iterations"],
+    from abstraction import HUMAN_PRIOR, N_EQ
+    out = {"iterations": data["iterations"], "n_eq": N_EQ, "human_prior": HUMAN_PRIOR,
            "thresholds": [[round(t, 4) for t in th] for th in thresholds], "s": s}
     path = os.path.join(HERE, "ui", "strategy.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
