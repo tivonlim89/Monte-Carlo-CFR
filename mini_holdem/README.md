@@ -47,9 +47,10 @@ python3 play.py act c             # f fold, c check/call, h half pot, p pot, a a
 
 ## All-in bot
 
-`allin_bot.py` is a bot that goes all-in every time it is its turn (and calls when it
+`bot.py` is a bot that goes all-in every time it is its turn (and calls when it
 is already all-in). Every hand therefore ends preflop, so it needs no `pool.pkl` and no
-training. It plays against NIT, TAG, LAG and Station from `match.py`, and against the
+training. `bot.py` is a single file without project imports, so it can be uploaded on
+its own. `allin_bot.py` plays it against NIT, TAG, LAG and Station from `match.py`, and against the
 trained MCCFR bot if `strategy.pkl` exists:
 
 ```bash

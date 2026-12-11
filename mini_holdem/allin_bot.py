@@ -17,13 +17,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cards import DECK, evaluate, preflop_class  # noqa: E402
 from game import BB, apply_action, initial_state, is_terminal, legal_actions, utility  # noqa: E402
+from bot import bot  # noqa: E402
 from match import TACTICS, preflop_percentiles, summary  # noqa: E402
 
 
 def allin_bot(s, deal=None, pct=None):
     """Always all-in. If all-in is not offered (already all-in), call."""
-    acts = legal_actions(s)
-    return "a" if "a" in acts else "c"
+    a = bot(s)
+    assert a in legal_actions(s)
+    return a
 
 
 def random_deal(rng):
