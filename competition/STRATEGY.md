@@ -13,6 +13,7 @@ Deshalb haben wir die **Erkenntnisse aus unseren MCCFR-Experimenten** (`mini_hol
 - gemischte Bluffs, besonders auf Schreckkarten
 - ein einfaches Gegnermodell
 - ein striktes Zeitmanagement
+- **Runde 1 „Bazaar“:** Kartenwahl über `pick()` und Equity gegen die bekannte Gegnerkarte (Abschnitt 4)
 
 ## 2. Woher die Strategie kommt
 
@@ -29,11 +30,11 @@ Deshalb haben wir die **Erkenntnisse aus unseren MCCFR-Experimenten** (`mini_hol
 
 `act(state)` startet die Zeitmessung und ruft `_decide` auf. Das Ergebnis läuft immer durch `_safe`. Bei jeder Exception greift `_fallback`. Am Ende wird die verbrauchte Zeit vom Konto abgezogen.
 
-`_track` aktualisiert vorher das Handgedächtnis und das Gegnermodell (siehe Abschnitt 5).
+`_track` aktualisiert vorher das Handgedächtnis und das Gegnermodell (siehe Abschnitt 6).
 
 ### Preflop (`_preflop`)
 
-Stärke `s = mcc.preflop_strength(hole)`, also die Gewinnchance gegen eine Zufallshand (etwa 0.30–0.85). Die Hand gilt als „geraist“, wenn `opp_street_bet > big_blind`.
+Stärke `s = _preflop_strength(state)`. Normalerweise ist das `mcc.preflop_strength(hole)`, also die Gewinnchance gegen eine Zufallshand (etwa 0.30–0.85). In der Bazaar-Runde wird stattdessen gegen die bekannte Gegnerkarte simuliert (Abschnitt 4). Die Hand gilt als „geraist“, wenn `opp_street_bet > big_blind`.
 
 | Situation | Erkennung | Aktion |
 |---|---|---|
@@ -43,7 +44,7 @@ Stärke `s = mcc.preflop_strength(hole)`, also die Gewinnchance gegen eine Zufal
 
 ### Postflop (`_postflop`)
 
-1. **Equity:** `_equity` holt die Gewinnchance gegen eine Zufallshand über `mcc.equity`, mit so vielen Simulationen, wie das Zeitkonto erlaubt. Reicht das Konto nicht, greift `quick_strength`.
+1. **Equity:** `_equity` holt die Gewinnchance über `mcc.equity` gegen eine Zufallshand, mit so vielen Simulationen, wie das Zeitkonto erlaubt. Kennt der Bot eine Gegnerkarte (Bazaar), simuliert er mit dem eigenen `sim_equity`. Reicht das Konto nicht, greift `quick_strength`.
 2. **Board-Merkmale** (`board_features`, gleiche Definition wie `mini_holdem/abstraction.py`):
    - `threat` (0–2): Board gepaart (Full House möglich), drei Karten einer Farbe (Flush möglich), drei Ränge in einem 5er-Fenster (Straße möglich); begrenzt auf 2.
    - `scare`: Die letzte Karte (Turn/River) hat `threat` erhöht.
@@ -89,43 +90,93 @@ So entsteht `p`:
   - Sonst greift die Reihenfolge Check → Call → Fold.
 - `_fallback` greift bei jeder Exception in der Entscheidungslogik und wählt Check → Call → Fold.
 
-## 4. Zeitmanagement
+## 4. Runde 1: Bazaar
 
-- **Kontoformel:** `bank_left = 0.500 s + 0.015 s × Deals − verbraucht`. Jede neue Hand erhöht `deals`. Jeder `act`-Aufruf wird vollständig gemessen und abgezogen.
-- **Kalibrierung beim Start:** `_calibrate()` läuft in `Bot()`. Diese Zeit zählt nicht zum Konto, es gilt das 5-s-Start-Limit. Die Funktion wärmt `mcc` auf und misst die Zeit pro `mcc.equity`-Simulation auf der Plattform-Hardware. Schlägt das fehl, gilt 0.1 ms pro Simulation.
-- **Adaptive Simulationen:** Das Budget pro Entscheidung ist `min(25 ms, (bank_left − 150 ms Reserve) / 3)`. Daraus folgen `sims = Budget / (Kosten pro Simulation × 1.3)`, höchstens 400. Nach jeder Simulation passt der Bot die Kostenschätzung gleitend an, mit 70 % alt und 30 % neu.
+**Regel:** Jeder Spieler bekommt **eine** private Karte. Die zweite wählt er aus **drei offenen Marktkarten**: Die Engine ruft `pick(state)` auf, die Antwort ist ein `int` von 0 bis 2.
+- **Verschiedene Wahl:** Jeder kennt **eine Karte des Gegners** (dessen Marktkarte). Die dritte Marktkarte ist tot.
+- **Gleiche Wahl (Clash):** Alle drei Marktkarten sind tot, und jeder bekommt eine zufällige private zweite Karte.
+- `act()` bekommt zusätzlich `market`, `my_pick`, `opp_pick` und `clash`. `mcc.equity` akzeptiert in dieser Runde `dead=[...]`.
+
+### `pick()`: welche Marktkarte?
+
+`pick()` misst die Zeit, ruft `_pick` auf und gibt **immer** eine gültige Zahl zurück. Bei einer Exception oder einem ungültigen Wert (kein `int`, ein `bool` oder außerhalb 0–2) gibt sie `0` zurück. Die Zeit geht aufs Konto. `_pick` eröffnet über `_start_hand` die neue Hand.
+
+1. **Modell der Gegnerwahl:** Der Gegner will vermutlich die wertvollste Karte. Für jede Marktkarte `m` gilt das Gewicht `e^(rank_value[Rang(m)] / 0.03)`, normiert zu `p_opp` (Softmax mit Temperatur 0.03). `rank_value[r]` ist die durchschnittliche Preflop-Stärke einer Karte vom Rang `r` mit einer beliebigen zweiten Karte. Die Tabelle wird beim Start in `_rank_values()` aus `mcc.preflop_strength` berechnet, außerhalb des Zeitkontos.
+2. **Wert ohne Clash:** Für jede eigene Wahl `i` und jede mögliche Gegnerwahl `j ≠ i` simuliert `sim_equity` die Gewinnchance von `[meine Karte, market[i]]` gegen eine Gegnerhand mit **bekannter Karte `market[j]`**. Die dritte Marktkarte gilt als tot. Die Ergebnisse werden mit `p_opp[j]` gewichtet.
+3. **Clash-Wert:** Wählen beide dieselbe Karte, bekommt der Bot eine Zufallskarte. Als Wert gilt deshalb `rank_value` der eigenen privaten Karte.
+4. **Erwartungswert:** `EV(i) = (1 − p_opp[i]) × Wert ohne Clash + p_opp[i] × Clash-Wert`. Gewählt wird das `i` mit dem höchsten EV.
+5. **Wenig Zeit:** Die Simulationen pro Kandidat sind `Budget / (own_cost × 1.3) / 4`, aufgeteilt auf zwei Gegnerwahlen. Sind es weniger als 20, nimmt der Bot statt der Simulation `mcc.preflop_strength([meine Karte, market[i]])`, also den Tabellenwert gegen eine Zufallshand.
+
+### `market_info(state)`: bekannte und tote Karten
+
+Liefert `(bekannte Gegnerkarte oder None, tote Karten)`. Alle Felder werden mit `state.get(...)` gelesen, deshalb funktioniert die Funktion in jeder Runde und gibt ohne Markt `(None, [])` zurück.
+- Tote Karten sind alle Marktkarten, die nicht in der eigenen Hand sind.
+- Bei Clash, fehlendem oder ungültigem `opp_pick` ist keine Karte bekannt. Alle Marktkarten außerhalb der eigenen Hand sind dann tot, bei einem Clash also alle drei.
+- Sonst ist `market[opp_pick]` die bekannte Gegnerkarte und wird aus der Liste der toten Karten genommen.
+
+### Stärke gegen die bekannte Karte
+
+- **Preflop** (`_preflop_strength`): Mit bekannter Gegnerkarte simuliert `sim_equity` gegen genau diese Karte und eine zufällige zweite, mit den toten Karten ausgeschlossen. Sind weniger als `min_sims` Simulationen bezahlbar, nimmt der Bot die Preflop-Tabelle.
+- **Postflop** (`_equity`): Mit bekannter Karte gilt dasselbe, nur mit Board. Ohne Zeit greift `quick_strength`, das die bekannte Karte nicht berücksichtigt.
+- **Clash:** Ohne bekannte Karte, aber mit toten Karten ruft der Bot `mcc.equity(..., dead=[...])` auf. Kennt die `mcc`-Version `dead` nicht (`TypeError`), läuft der Aufruf ohne `dead`.
+- Die übrigen Entscheidungsregeln (Abschnitt 3) bleiben gleich. Sie arbeiten einfach mit der genaueren Stärke.
+
+### Eigener Evaluator und Simulation
+
+- `evaluate7(cards)` bewertet die beste 5-Karten-Hand aus bis zu 7 Karten als vergleichbare Zahl (Kategorie plus Kicker). Die Lookup-Tabellen für Straßen und Rang-Masken entstehen beim Import.
+- `sim_equity(hole, board, opp_known, dead, sims, rng)` ist eine Monte-Carlo-Simulation. Eine bekannte Gegnerkarte bleibt fix, gezogen werden nur die zweite Gegnerkarte und der Rest des Boards. Tote Karten sind ausgeschlossen.
+- **Kalibrierung:** `_calibrate_own()` misst beim Start mit 300 Simulationen die Zeit pro `sim_equity`-Simulation (`own_cost`). Dieser Wert steuert die Simulationszahl in `pick()`, `_preflop_strength` und `_equity`.
+
+### Hand-Ende (`on_hand_end`)
+
+Ruft die Engine `on_hand_end(result)` auf, verbucht der Bot dort die Reaktion auf seine letzte Flop- oder Turn-Bet. Es zählt als Fold, wenn es keinen Showdown gab und `delta > 0` ist. Ohne diesen Aufruf zählt `_start_hand` beim Beginn der nächsten Hand eine offene Bet als Fold, wie bisher.
+
+## 5. Zeitmanagement
+
+- **Kontostand:** Liefert die Plattform `clock_ms` im `state`, nimmt `bank_left(state)` direkt diesen Wert. Er ist maßgeblich, weil ihn die Plattform selbst führt. Sonst rechnet der Bot selbst: `0.500 s + 0.015 s × Deals − verbraucht`. Jede neue Hand erhöht `deals`. Jeder `act`- und `pick`-Aufruf wird vollständig gemessen und abgezogen.
+- **Hand-Erkennung:** Über `state["hand"]`, wenn vorhanden. Sonst an neuen Hole Cards bzw. einem kürzeren Board.
+- **Kalibrierung beim Start:** `_calibrate()` und `_calibrate_own()` laufen in `Bot()`, ebenso `_rank_values()`. Diese Zeit zählt nicht zum Konto, es gilt das 5-s-Start-Limit. Die Funktion wärmt `mcc` auf und misst die Zeit pro `mcc.equity`-Simulation auf der Plattform-Hardware. Schlägt das fehl, gilt 0.1 ms pro Simulation.
+- **Pacing über die Hälfte (`_budget`):** Der Bot erwartet `deals_per_half` = 20 Deals pro Hälfte. Hat er mehr gesehen, gilt er als im Settlement mit 50 Deals. Daraus folgen:
+  - `deals_left = erwartete Deals − gesehene Deals + 1`
+  - `künftiges Konto = bank_left − 150 ms Reserve + 15 ms × (deals_left − 1)`
+  - `Budget = min(25 ms, künftiges Konto / (deals_left × decisions_per_deal))`
+
+  Das Konto wird also gleichmäßig auf die restlichen Entscheidungen verteilt, statt früh verbraucht zu werden.
+- **Adaptive Simulationen:** `sims = Budget / (Kosten pro Simulation × 1.3)`, höchstens 400. Bei `mcc.equity` passt der Bot die Kostenschätzung nach jedem Aufruf gleitend an, mit 70 % alt und 30 % neu. Für `sim_equity` gilt der kalibrierte `own_cost`.
 - **Notfallmodus `quick_strength`:** Sind weniger als 40 Simulationen bezahlbar, schätzt der Bot die Stärke ohne Simulation aus der Handkategorie. Er zählt nur, was die eigenen Karten zum Board beitragen. Ein Top-Pair ist besser als ein kleineres Paar. Spielt nur das Board, entscheiden die High Cards.
 - **Warum maximal 25 ms:** Das harte Limit liegt bei 100 ms pro Entscheidung, aber das Konto reicht über 20 Deals nur für etwa 40 ms pro Deal. Eine Hand hat oft 3–6 Entscheidungen. 25 ms als Obergrenze plus 150 ms Reserve verhindern, dass das Konto leerläuft. Dann würde der Bot den Rest der Hälfte nur noch checken oder folden.
 
-## 5. Gegnermodell
+## 6. Gegnermodell
 
 Das Gegnermodell (`OpponentModel`) lebt nur **eine Hälfte**. Jede Hälfte startet einen neuen Prozess und ein neues `Bot()`.
 
 | Größe | Wie gemessen | Wirkung |
 |---|---|---|
-| `fold_rate` = `folds / bets_faced` | Nach unserer Flop- oder Turn-Bet (ohne All-in): Beginnt danach eine neue Hand, hat der Gegner gefoldet. Geht es auf die nächste Straße oder müssen wir callen, hat er gecallt bzw. geraist. | Bluff-Häufigkeit × 0.4 bei < 30 %, × 1.4 bei > 55 % |
+| `fold_rate` = `folds / bets_faced` | Nach unserer Flop- oder Turn-Bet (ohne All-in): Geht es auf die nächste Straße oder müssen wir callen, hat er gecallt bzw. geraist. Das Hand-Ende wertet `on_hand_end` aus (Fold = kein Showdown und `delta > 0`). Ohne diesen Aufruf gilt eine neue Hand nach unserer Bet als Fold. | Bluff-Häufigkeit × 0.4 bei < 30 %, × 1.4 bei > 55 % |
 | `aggression` = `aggressions / chances` | Bei jeder unserer Postflop-Entscheidungen: Mussten wir einen Einsatz callen? | Bereinigte Stärke beim Callen +0.05 bei > 0.5 (Gegner blufft eher), −0.05 bei < 0.2 (Gegner setzt nur mit Hand) |
 
 Beide Werte gelten erst ab **15 Beobachtungen** (`opp_min_samples`). Vorher spielt der Bot die Grundstrategie.
 
 `HandMemory` merkt sich pro Hand, auf welchen Straßen der Gegner gesetzt bzw. wir erhöht haben und ob wir Preflop-Aggressor waren. Eine neue Hand erkennt der Bot an neuen Hole Cards oder an einem kürzeren Board.
 
-## 6. Plattform-Regeln, die der Code einhält
+## 7. Plattform-Regeln, die der Code einhält
 
 | Regel | Umsetzung |
 |---|---|
 | Python 3.12, **eine Datei ≤ 1 MB**, Klasse `Bot` | `bot.py`, eine Datei, wenige zehn KB |
 | Nur Standardbibliothek, numpy, phevaluator, `mcc` | Importiert nur `random`, `time`, `typing`, `__future__` und `mcc` |
 | **100 ms pro Entscheidung** | Eigenes Limit 25 ms pro Entscheidung |
-| **Zeitkonto** 500 ms + 15 ms pro Deal pro Hälfte | Eigene Kontoführung, Reserve, Notfallmodus (Abschnitt 4) |
+| **Zeitkonto** 500 ms + 15 ms pro Deal pro Hälfte | Eigene Kontoführung, Reserve, Notfallmodus (Abschnitt 5) |
 | 5 s Start (nicht aufs Konto) | Kalibrierung in `Bot()` |
 | 512 MB Speicher | Nur kleine Tabellen (8.192 Einträge für Straßen), kein Cache-Wachstum |
 | Fehler → Plattform checkt oder foldet | `_safe` und `_fallback`: keine illegale oder fehlende Antwort |
 | Neues `Bot()` pro Hälfte | Gegnermodell und Konto starten jedes Mal bei null |
-| Rundenspezifische Felder verschwinden wieder | Pflichtfelder sind nur die dokumentierten (`hole`, `board`, `pot`, `opp_street_bet`, `to_call`, `legal`, `min_raise`, `max_raise`); neue Felder nur mit `state.get(...)` lesen |
+| Rundenspezifische Felder verschwinden wieder | Pflichtfelder sind nur die dokumentierten (`hole`, `board`, `pot`, `opp_street_bet`, `to_call`, `legal`, `min_raise`, `max_raise`). Bazaar-Felder (`market`, `opp_pick`, `clash`) und Plattformfelder (`clock_ms`, `hand`) liest der Bot nur mit `state.get(...)` |
+| Weitere Plattformfelder | `clock_ms` (Zeitkonto) und `hand` (Hand-Nummer) werden genutzt. `history`, `my_stack`, `my_street_bet`, `button` und `variant` stehen bereit, sind aber noch ungenutzt (Abschnitt 10) |
+| Bazaar: `pick()` muss 0..2 liefern | `pick()` gibt bei Fehlern oder ungültigen Werten immer `0` zurück |
 | Keine fremden Dateien, kein Netz | Keine Datei- oder Netzwerkzugriffe |
 
-## 7. CONFIG-Tabelle
+## 8. CONFIG-Tabelle
 
 | Key | Bedeutung | Wert | Tuning-Richtung |
 |---|---|---|---|
@@ -134,6 +185,8 @@ Beide Werte gelten erst ab **15 Beobachtungen** (`opp_min_samples`). Vorher spie
 | `bank_per_deal` | Konto-Zuwachs pro Deal (s) | 0.015 | wie oben |
 | `bank_reserve` | Nie verplanter Teil des Kontos (s) | 0.150 | ↑ bei Zeitfehlern, ↓ für mehr Simulationen |
 | `max_decision` | Eigenes Limit pro Entscheidung (s) | 0.025 | ↓ bei Zeitfehlern; ↑ nur, wenn das Konto am Ende der Hälfte voll übrig bleibt |
+| `deals_per_half` | Erwartete Deals pro Hälfte für das Pacing (Settlement: 50) | 20 | An die Plattform anpassen, falls sich die Hälftenlänge ändert |
+| `decisions_per_deal` | Geschätzte eigene Entscheidungen pro Deal (inkl. `pick`) | 3 | ↑ spart Zeit (vorsichtiger), ↓ mehr Simulationen pro Entscheidung |
 | `min_sims` | Darunter Notfallmodus statt Simulation | 40 | ↑ für ruhigere Equity, ↓ für seltener Notfallmodus |
 | `max_sims` | Obergrenze Simulationen | 400 | ↑ nur bei schnellem `mcc` |
 | `pre_open_raise` | SB first in: Raise ab Stärke | 0.57 | ↓ aggressiver, ↑ tighter |
@@ -161,14 +214,14 @@ Beide Werte gelten erst ab **15 Beobachtungen** (`opp_min_samples`). Vorher spie
 | `call_margin` | Postflop: Call, wenn bereinigte Stärke > Pot-Odds + Marge | 0.03 | ↑ tighter, ↓ looser |
 | `opp_min_samples` | Beobachtungen, bevor das Gegnermodell greift | 15 | ↓ schnellere Anpassung (mehr Rauschen) |
 
-## 8. Testergebnisse (lokale Test-Engine)
+## 9. Testergebnisse (lokale Test-Engine)
 
 > **Platzhalter, wird von der Haupt-Session gefüllt.**
 > Die Zahlen stammen aus `competition/local_test/`. Dort sind `mcc` und die Engine **lokal nachgebaut** (Stand-in nach der Beschreibung im Starter-Code). Geschwindigkeit und Details der echten Plattform können abweichen. Maßgeblich sind die Tests auf der Plattform.
 
-## 9. Wie wir weiterbauen
+## 10. Wie wir weiterbauen
 
-1. **Auf der Plattform gegen die House-Bots testen:** 100-Deal-Tests vor jeder Abgabe. Im Bot-Log Fehler und Zeitverbrauch prüfen. Danach die CONFIG-Werte in Abschnitt 7 einzeln verschieben.
+1. **Auf der Plattform gegen die House-Bots testen:** 100-Deal-Tests vor jeder Abgabe. Im Bot-Log Fehler und Zeitverbrauch prüfen. Danach die CONFIG-Werte in Abschnitt 8 einzeln verschieben.
 2. **Neue Rundenregeln:** Die Regel erscheint zu Rundenbeginn. Je nach Art der Änderung an diesen Stellen ansetzen:
    - Blinds oder Stacks → `big_blind` und die BB-Größen in `CONFIG`
    - neue `state`-Felder → mit `state.get(...)` in `_preflop`/`_postflop` auswerten
@@ -184,4 +237,6 @@ Beide Werte gelten erst ab **15 Beobachtungen** (`opp_min_samples`). Vorher spie
    - VPIP und Preflop-Raise-Anteil messen und daraus Open-Ranges und 3-Bet-Frequenzen anpassen
    - Showdown-Informationen auswerten, falls die Engine sie liefert
    - stärker ausnutzen, wenn die Daten eindeutig sind (das Ergebnis ist pro Gegner auf ±150 bb/100 begrenzt, Verluste zu vermeiden zählt also mehr als hohe Siege)
-7. **MCCFR weiterverwenden:** Kleine, destillierte Tabellen aus `mini_holdem/` passen ins 1-MB-Limit, z. B. Preflop-Charts oder Bluff- und Call-Frequenzen pro Board-Typ.
+7. **Neue Plattformfelder nutzen:** `button` für Positions-Ranges, `history` für die genaue Aktionsfolge (statt der Rekonstruktion in `HandMemory`), `my_stack`/`my_street_bet` für eine sauberere Stack-Rechnung und `variant` zur Erkennung der Rundenregel.
+8. **Bazaar verfeinern:** Clash-Wert genauer modellieren (tote Marktkarten berücksichtigen), Gegnermodell für die Wahl lernen (welche Karte nimmt dieser Gegner wirklich?), eigene Wahl leicht mischen, damit sie schwer vorherzusagen ist.
+9. **MCCFR weiterverwenden:** Kleine, destillierte Tabellen aus `mini_holdem/` passen ins 1-MB-Limit, z. B. Preflop-Charts oder Bluff- und Call-Frequenzen pro Board-Typ.
