@@ -216,8 +216,31 @@ Beide Werte gelten erst ab **15 Beobachtungen** (`opp_min_samples`). Vorher spie
 
 ## 9. Testergebnisse (lokale Test-Engine)
 
-> **Platzhalter, wird von der Haupt-Session gefüllt.**
-> Die Zahlen stammen aus `competition/local_test/`. Dort sind `mcc` und die Engine **lokal nachgebaut** (Stand-in nach der Beschreibung im Starter-Code). Geschwindigkeit und Details der echten Plattform können abweichen. Maßgeblich sind die Tests auf der Plattform.
+> Die Zahlen stammen aus `competition/local_test/`. Dort sind `mcc` und die Engine **lokal nachgebaut** (nach den Regeln und dem Starter-Code). Geschwindigkeit und Details der echten Plattform können abweichen. Maßgeblich sind die Tests auf der Plattform. Auf der Plattform zählt jedes Ergebnis höchstens ±150 BB/100.
+
+Format wie auf der Plattform: Hälften à 20 Deals mit neuem `Bot()`, zweite Hälfte mit getauschten Plätzen und Karten, Zeitkonto 500 ms + 15 ms pro Deal, 100 ms pro Antwort, 100 Chips Stack, Blinds 1/2. Je 2.000 Hände.
+
+**Bazaar (Runde 1)**
+
+| Gegner | BB/100 | ±95 % | Fehler | ms Ø / max | Konto min |
+|---|---|---|---|---|---|
+| Example-Bot aus den Regeln | +324 | 52 | 0 | 4,4 / 34 | 277 ms |
+| Calling Station | +655 | 77 | 0 | 4,5 / 29 | 304 ms |
+| Zufall | +542 | 90 | 0 | 5,6 / 37 | 318 ms |
+| Maniac | +931 | 126 | 0 | 4,7 / 33 | 208 ms |
+| Unser Bot gegen sich selbst | +1 | 35 | 0 | 4,7 / 29 | 308 ms |
+
+Unser `pick()` gegen den einfachen Pick aus dem Regel-Beispiel, sonst identischer Bot (3.000 Hände): **+23 ± 30 BB/100**. Positiv, aber noch nicht signifikant.
+
+**Plain-Regeln**
+
+| Gegner | BB/100 | ±95 % | Fehler |
+|---|---|---|---|
+| Starter-Bot | +46 bis +65 | ~20 | 0 |
+| Starter-Bot, `mcc` 5× langsamer | +54 | 25 | 0 (Konto min 177 ms) |
+| Unser Bot ohne Board-Merkmale gegen Starter | +48 (statt +65) | 19 | 0 |
+
+Fuzz-Tests: 20.000 zufällige Plain-Zustände und 4.000 Bazaar-Hände mit `pick()`, 0 illegale Antworten, max. 36 ms pro Entscheidung.
 
 ## 10. Wie wir weiterbauen
 

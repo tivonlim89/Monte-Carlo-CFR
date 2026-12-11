@@ -265,16 +265,23 @@ def run_match(make_a, make_b, hands=2000, stack=100, seed=1, names=("A", "B"), v
     seats swapped. `hands` counts both plays of a deal."""
     rng = random.Random(seed)
     a, b = Seat(make_a, names[0]), Seat(make_b, names[1])
+    # Platform format: a half = DEALS_PER_HALF deals (button alternates) with fresh bots,
+    # then a second half with fresh bots plays the same deals with seats and cards swapped.
     pairs = []
     deals = hands // 2
-    for i in range(deals):
-        if i > 0 and i % DEALS_PER_HALF == 0:
-            a.new_half()
-            b.new_half()
-        deck = rng.sample(range(52), DECK_SIZE)
-        r1 = play_hand([a, b], deck, stack, variant)[0]       # A small blind
-        r2 = play_hand([b, a], deck, stack, variant)[1]       # A big blind, same cards
-        pairs.append(r1 + r2)
+    decks = [rng.sample(range(52), DECK_SIZE) for _ in range(deals)]
+    for start in range(0, deals, DEALS_PER_HALF):
+        block = decks[start:start + DEALS_PER_HALF]
+        first, second = [], []
+        for half, out in ((0, first), (1, second)):
+            if start > 0 or half > 0:
+                a.new_half()
+                b.new_half()
+            for k, deck in enumerate(block):
+                a_small_blind = (k % 2 == 0) != (half == 1)
+                seats = [a, b] if a_small_blind else [b, a]
+                out.append(play_hand(seats, deck, stack, variant)[0 if a_small_blind else 1])
+        pairs += [x + y for x, y in zip(first, second)]
     n = len(pairs)
     mean = sum(pairs) / n
     var = sum((x - mean) ** 2 for x in pairs) / max(1, n - 1)
