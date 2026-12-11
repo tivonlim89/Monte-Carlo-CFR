@@ -18,6 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from abstraction import N_EQ, post_bucket  # noqa: E402
 from cards import DECK, equity, evaluate, preflop_class  # noqa: E402
 
 N_BUCKETS = 12
@@ -50,6 +51,14 @@ def bucket_of(eq, thresholds):
     return bisect.bisect_right(thresholds, eq)
 
 
+def compact_deal(d, th_v2, th_v1):
+    """(preflop classes, v2 buckets[player][street-1], showdown, v1 equity buckets)."""
+    holes, board, pre, eq, sd = d
+    v2 = [[post_bucket(eq[p][k], holes[p], board[:k + 3], th_v2[k]) for k in range(3)] for p in (0, 1)]
+    v1 = [[bucket_of(eq[p][k], th_v1[k]) for k in range(3)] for p in (0, 1)]
+    return (pre, v2, sd, v1)
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 60000
     samples = int(sys.argv[2]) if len(sys.argv) > 2 else 48
@@ -63,14 +72,14 @@ def main():
             deals.extend(part)
             print(f"\r{len(deals)}/{n} deals  {time.time() - t:.0f}s", end="", flush=True)
     print()
-    thresholds = [thresholds_from([d[3][p][k] for d in deals for p in (0, 1)]) for k in range(3)]
-    # Compact form used by the trainer: (preflop classes, buckets[player][street-1], showdown)
-    compact = [
-        (d[2], [[bucket_of(d[3][p][k], thresholds[k]) for k in range(3)] for p in (0, 1)], d[4])
-        for d in deals
-    ]
+    eqs = [[d[3][p][k] for d in deals for p in (0, 1)] for k in range(3)]
+    thresholds = [thresholds_from(e, N_EQ) for e in eqs]       # v2: equity part of the bucket
+    thresholds_v1 = [thresholds_from(e, N_BUCKETS) for e in eqs]  # v1: equity-only buckets
+    # Compact form used by the trainer: (preflop classes, buckets[player][street-1], showdown, v1 buckets)
+    compact = [compact_deal(d, thresholds, thresholds_v1) for d in deals]
     with open(POOL_PATH, "wb") as f:
-        pickle.dump({"thresholds": thresholds, "deals": compact, "samples": samples}, f)
+        pickle.dump({"version": 2, "thresholds": thresholds, "thresholds_v1": thresholds_v1,
+                     "deals": compact, "samples": samples}, f)
     print(f"Saved {len(compact)} deals to {POOL_PATH}")
 
 

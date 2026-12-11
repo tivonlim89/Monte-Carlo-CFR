@@ -8,9 +8,30 @@ trained in minutes on an ordinary machine and played against.
 | Game | Heads-up NLHE, 100 BB | Heads-up NLHE, 20 BB, blinds 1/2 |
 | Actions | fold, call, 1×/1.5×/2× pot, all-in | fold, call, ½ pot, pot, all-in (max 3 raises/street) |
 | Preflop abstraction | 169 lossless classes | 169 lossless classes |
-| Postflop abstraction | 1000 k-means buckets (OCHS river, EMD flop/turn) | 12 equity-quantile buckets per street |
+| Postflop abstraction | 1000 k-means buckets (OCHS river, EMD flop/turn) | v2: 10 equity buckets × board texture = 120 buckets per street (see below) |
 | Algorithm | External-sampling MCCFR, regret matching, pruning, Linear CFR discount | Same |
 | Average strategy | Sampled action counter, preflop only | Strategy sum at opponent nodes, all streets |
+
+## Board-aware abstraction (v2)
+
+v1 bucketed a postflop hand only by its equity against a random hand. On a board
+like 8♠8♦6♣6♠J♦ the hand A5 then looks strong (63% vs a random hand), although
+the board makes the two pair and only the ace kicker is the bot's own.
+`abstraction.py` adds what a human reads from the board:
+
+- **threat** (0–2): paired board, 3+ cards of a suit, 3 ranks within a straight window
+- **scare**: the newest card raised the threat (turn/river), the card to bluff on
+- **improved**: do the hole cards make a better hand category than the board alone?
+
+MCCFR learns from these features when an all-in on a scary board is strong and
+when a scare card is worth a bluff. On top of that, an optional **human prior**
+(`HUMAN_PRIOR`) lowers the call probability against an all-in on a threatening
+board when only the board plays, assuming a human rarely bluffs all-in there.
+The v1 files are kept as `pool_v1.pkl` / `strategy_v1.pkl` for comparison:
+
+```bash
+python3 match.py 100000 7 compare   # v1 vs v2 vs v2+prior against NIT/TAG/LAG/Station/Switcher + head-to-head
+```
 
 ## Use
 
@@ -23,3 +44,17 @@ python3 play.py act c             # f fold, c check/call, h half pot, p pot, a a
 ```
 
 `pool.pkl`, `strategy.pkl` and `.session.json` are generated files and are not committed.
+
+## Browser UI
+
+`ui/index.html` is a single-page table to play against the bot in the browser, with a
+running score, the bot's action probabilities for every decision, and a test mode
+(show the bot's cards, show its decisions live). The game rules and hand evaluator are
+ported to JavaScript and checked against the Python versions.
+
+```bash
+python3 export_ui.py                      # after training: strategy.pkl -> ui/strategy.json
+cd ui && python3 -m http.server 8000      # then open http://localhost:8000
+```
+
+Keys: F fold, C check/call, H ½ pot, P pot, A all-in, N or Enter next hand.

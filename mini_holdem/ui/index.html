@@ -1,0 +1,439 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heads-up gegen den Bot</title>
+<meta name="claude:search" content="Ein Pokertisch im Browser, an dem man Heads-up No-Limit Texas Hold'em gegen einen per Monte-Carlo-CFR trainierten Bot spielt. Grüner Filz, Karten und Pot in der Mitte, Aktions-Buttons darunter. Daneben eine Bilanz mit Verlaufskurve und eine Analyse, die zeigt, mit welchen Wahrscheinlichkeiten der Bot jede Entscheidung getroffen hat.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* VOICE occasion, a game, but calm enough for testing
+   IDEA a real card-room table: felt, wooden rail, cards, chips, dealer discs
+   PICTURE the table itself, bot seat on top, board and pot centre, you at the bottom
+   COLOUR night-room green ground, felt green, walnut rail, ivory cards, chip red, gold for the chosen move
+   TYPE Barlow Condensed for numbers and titles + Barlow for text
+   LAYOUT laptop: table left, test panel right; phone: table, sticky actions, panels below */
+:root{color-scheme:dark;--bg:#0b1a14;--panel:#11261d;--line:#24453a;--ink:#eef3ee;--mute:#a9bdb2;--felt:#17734b;--felt2:#0f5a3a;--rail:#3b2416;--card:#fbf8f1;--red:#c8102e;--chip:#d6342c;--gold:#f2c14e;--win:#7fd6a4;--loss:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+.wrap{max-width:1240px;margin:0 auto;padding-block:16px 24px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 20px;margin-bottom:14px}
+h1{font:700 clamp(30px,4vw,44px)/1.05 "Barlow Condensed",sans-serif;letter-spacing:-.01em;margin:0}
+.sub{color:var(--mute);font-size:15px}
+.grid{display:grid;gap:20px}
+@media(min-width:900px){.grid{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start}.side{position:sticky;top:16px}}
+.table{position:relative;aspect-ratio:16/10;min-height:330px;border-radius:48%/44%;background:radial-gradient(ellipse at 50% 40%,var(--felt),var(--felt2) 75%);border:clamp(10px,1.6vw,16px) solid var(--rail);box-shadow:inset 0 0 0 2px #5b3a22,inset 0 0 40px #0006,0 10px 30px #0007;display:grid;grid-template-rows:1fr auto 1fr;justify-items:center;align-items:center;padding:4% 8%}
+@media(max-width:600px){.table{aspect-ratio:auto;border-radius:36px;padding:16px 10px}}
+.seat{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center}
+.who{text-align:center;line-height:1.15}
+.who b{display:block;font:700 18px "Barlow Condensed",sans-serif}
+.who span{font-size:14px;color:#d7e7dd;font-variant-numeric:tabular-nums}
+.disc{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--card);color:#1d1d1d;font:700 13px "Barlow Condensed",sans-serif;box-shadow:0 2px 0 #0005}
+.disc.bb{background:var(--gold)}
+.who .disc{color:#1d1d1d;font-size:13px}
+.cards{display:flex;gap:6px}
+.card{width:clamp(44px,6vw,62px);aspect-ratio:5/7;border-radius:7px;background:var(--card);color:#1b1b1b;display:grid;place-items:center;font:700 clamp(20px,2.6vw,28px)/1 "Barlow Condensed",sans-serif;box-shadow:0 3px 0 #0004;position:relative}
+.card small{position:absolute;top:4px;left:6px;font-size:13px}
+.card.red{color:var(--red)}
+.card.back{background:repeating-linear-gradient(45deg,#8e1b22 0 6px,#a8262e 6px 12px);border:3px solid var(--card)}
+.card.slot{background:none;border:2px dashed #ffffff33;box-shadow:none}
+.card.win{outline:3px solid var(--gold);outline-offset:2px}
+.mid{display:grid;justify-items:center;gap:10px}
+.board{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.pot{display:flex;align-items:center;gap:8px;font:700 20px "Barlow Condensed",sans-serif;background:#0003;padding:3px 12px 3px 6px;border-radius:99px}
+.chip{width:22px;height:22px;border-radius:50%;background:var(--chip);border:4px dashed var(--card)}
+.bubble{font-size:14px;background:#0005;border-radius:99px;padding:2px 10px;white-space:nowrap}
+.bubble:empty{display:none}
+.status{margin:14px 0 10px;font-size:17px;min-height:26px}
+.status .w{color:var(--win)}.status .l{color:var(--loss)}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions button{min-height:46px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600;font-variant-numeric:tabular-nums}
+.actions button:hover{border-color:var(--mute)}
+.actions button:focus-visible,.side button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.actions button.primary{background:var(--card);color:#14231c;border-color:var(--card)}
+.actions button.allin{border-color:var(--chip)}
+.actions kbd{font:12px Barlow,sans-serif;opacity:.6;margin-left:6px}
+@media(max-width:899px){.actbar{position:sticky;bottom:0;background:var(--bg);padding-block:6px calc(8px + env(safe-area-inset-bottom,0px));z-index:2}}
+.side{display:grid;gap:16px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.box h2{font:700 22px "Barlow Condensed",sans-serif;margin:0 0 10px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.stats div{line-height:1.2}
+.stats b{display:block;font:700 26px "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mute)}
+.fig{position:relative;height:110px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.dec{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.dec:first-of-type{border-top:0;margin-top:0;padding-top:0}
+.dec p{margin:0 0 6px;font-size:14px;color:var(--mute)}
+.dec p b{color:var(--ink)}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3em;gap:8px;align-items:center;font-size:14px;margin:3px 0}
+.bar i{display:block;height:10px;border-radius:5px;background:#ffffff26}
+.bar i em{display:block;height:100%;border-radius:5px;background:var(--mute)}
+.bar.pick i em{background:var(--gold)}
+.bar.pick{font-weight:600}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.empty{color:var(--mute);font-size:15px;margin:0}
+.toggles label{display:flex;gap:10px;align-items:center;font-size:15px;padding:6px 0;cursor:pointer}
+.toggles input{width:20px;height:20px;accent-color:var(--gold)}
+.log{max-height:180px;overflow:auto;font-size:14px;color:var(--mute);margin:0;padding-left:18px}
+.link{background:none;border:0;padding:6px 0;color:var(--mute);text-decoration:underline;font-size:14px}
+.confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}
+.confirm button{border-radius:8px;border:1px solid var(--line);background:none;padding:6px 10px}
+.confirm button.danger{border-color:var(--chip);color:var(--loss)}
+.load{display:grid;place-items:center;min-height:50vh;text-align:center;color:var(--mute)}
+@media(prefers-reduced-motion:no-preference){.card.deal{animation:in .25s ease-out}@keyframes in{from{transform:translateY(-8px);opacity:0}}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Heads-up gegen den Bot</h1>
+    <div class="sub" id="meta">No-Limit Hold'em · 40 Chips Stack (20 BB) · Blinds 1/2</div>
+  </header>
+  <div id="loading" class="load"><p id="loadmsg">Strategie wird geladen …</p></div>
+  <div class="grid" id="game" hidden>
+    <main>
+      <div class="table" aria-label="Pokertisch">
+        <div class="seat">
+          <div class="cards" id="botCards"></div>
+          <div class="who"><b>Bot <span class="disc" id="botDisc">SB</span></b><span id="botStack"></span></div>
+          <div class="bubble" id="botSay"></div>
+        </div>
+        <div class="mid">
+          <div class="board" id="board"></div>
+          <div class="pot"><span class="chip" aria-hidden="true"></span><span id="pot">Pot 3</span></div>
+        </div>
+        <div class="seat">
+          <div class="cards" id="youCards"></div>
+          <div class="who"><b>Du <span class="disc" id="youDisc">BB</span></b><span id="youStack"></span></div>
+          <div class="bubble" id="youSay"></div>
+        </div>
+      </div>
+      <div class="actbar">
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+        <div class="actions" id="actions"></div>
+      </div>
+    </main>
+    <aside class="side">
+      <section class="box">
+        <h2>Deine Bilanz</h2>
+        <div class="stats">
+          <div><b id="sHands">0</b><span>Hände</span></div>
+          <div><b id="sBB">±0</b><span>Ergebnis in BB</span></div>
+          <div><b id="sRate">–</b><span>BB pro 100 Hände</span></div>
+        </div>
+        <div class="fig" id="curve" aria-label="Verlauf deines Ergebnisses in Big Blinds"></div>
+        <div id="resetArea"><button class="link" id="resetBtn">Bilanz zurücksetzen</button></div>
+      </section>
+      <section class="box">
+        <h2>So hat der Bot entschieden</h2>
+        <div id="analysis"><p class="empty">Nach jeder Hand siehst du hier, mit welcher Wahrscheinlichkeit der Bot jede Aktion gewählt hätte.</p></div>
+      </section>
+      <section class="box toggles">
+        <h2>Testmodus</h2>
+        <label><input type="checkbox" id="optCards"> Bot-Karten offen zeigen</label>
+        <label><input type="checkbox" id="optLive"> Bot-Entscheidungen sofort zeigen</label>
+        <label><input type="checkbox" id="optHuman"> Bei deinem All-in auf gefährlichem Board seltener callen</label>
+        <details><summary>Handverlauf</summary><ol class="log" id="log"></ol></details>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script>
+{
+const STACK = 40, SB = 1, BB = 2, CAP = 3;
+const RANKS = "23456789TJQKA", SUITS = "♣♦♥♠";
+const HAND_NAMES = ["Höchste Karte", "Paar", "Zwei Paare", "Drilling", "Straße", "Flush", "Full House", "Vierling", "Straight Flush"];
+const STREETS = ["Preflop", "Flop", "Turn", "River"];
+const BOARD_LEN = [0, 3, 4, 5];
+const $ = id => document.getElementById(id);
+let STRAT = null, TH = null;
+
+// ---- evaluator (port of cards.py) ----
+const STRAIGHT_TOP = new Int8Array(8192), MASK_RANKS = [];
+for (let m = 0; m < 8192; m++) {
+  const x = (m << 1) | ((m >> 12) & 1); let top = -1;
+  for (let h = 13; h > 3; h--) if (((x >> (h - 4)) & 31) === 31) { top = h - 1; break; }
+  STRAIGHT_TOP[m] = top;
+  const r = []; for (let k = 12; k >= 0; k--) if (m >> k & 1) r.push(k); MASK_RANKS.push(r);
+}
+const enc = (cat, rs) => { let v = cat; for (let i = 0; i < 5; i++) v = v * 16 + (rs[i] ?? 0); return v; };
+function evaluate(cards) {
+  const cnt = new Array(13).fill(0), sm = [0, 0, 0, 0], sc = [0, 0, 0, 0];
+  for (const c of cards) { cnt[c >> 2]++; sm[c & 3] |= 1 << (c >> 2); sc[c & 3]++; }
+  for (let s = 0; s < 4; s++) if (sc[s] >= 5) {
+    const t = STRAIGHT_TOP[sm[s]]; return t >= 0 ? enc(8, [t]) : enc(5, MASK_RANKS[sm[s]].slice(0, 5));
+  }
+  const q = [], t = [], p = [];
+  for (let r = 12; r >= 0; r--) { if (cnt[r] === 4) q.push(r); else if (cnt[r] === 3) t.push(r); else if (cnt[r] === 2) p.push(r); }
+  const all = sm[0] | sm[1] | sm[2] | sm[3], rest = ex => MASK_RANKS[all].filter(r => !ex.includes(r));
+  if (q.length) return enc(7, [q[0], ...rest([q[0]]).slice(0, 1)]);
+  if (t.length && (t.length > 1 || p.length)) return enc(6, [t[0], Math.max(t[1] ?? -1, p[0] ?? -1)]);
+  const st = STRAIGHT_TOP[all]; if (st >= 0) return enc(4, [st]);
+  if (t.length) return enc(3, [t[0], ...rest([t[0]]).slice(0, 2)]);
+  if (p.length >= 2) return enc(2, [p[0], p[1], ...rest([p[0], p[1]]).slice(0, 1)]);
+  if (p.length) return enc(1, [p[0], ...rest([p[0]]).slice(0, 3)]);
+  return enc(0, MASK_RANKS[all].slice(0, 5));
+}
+const handName = cs => HAND_NAMES[Math.floor(evaluate(cs) / 16 ** 5)];
+function equity(hole, board, n) {
+  const dead = new Set([...hole, ...board]), rest = []; for (let c = 0; c < 52; c++) if (!dead.has(c)) rest.push(c);
+  const need = 7 - board.length; let score = 0;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < need; k++) { const j = k + Math.floor(Math.random() * (rest.length - k)); [rest[k], rest[j]] = [rest[j], rest[k]]; }
+    const full = board.concat(rest.slice(2, need)), a = evaluate(hole.concat(full)), b = evaluate([rest[0], rest[1], ...full]);
+    score += a > b ? 1 : a === b ? .5 : 0;
+  }
+  return score / n;
+}
+function preflopClass(h) {
+  const a = h[0] >> 2, b = h[1] >> 2, hi = Math.max(a, b), lo = Math.min(a, b);
+  if (hi === lo) return hi * 13 + hi;
+  return (h[0] & 3) === (h[1] & 3) ? hi * 13 + lo : lo * 13 + hi;
+}
+// ---- board-aware abstraction v2 (port of abstraction.py) ----
+let NEQ = 10, PRIOR = .35;
+function straightPossible(ranks) {
+  const rs = new Set(ranks); if (rs.has(12)) rs.add(-1);
+  for (let lo = -1; lo < 9; lo++) { let n = 0; for (let r = lo; r < lo + 5; r++) if (rs.has(r)) n++; if (n >= 3) return true; }
+  return false;
+}
+function threat(board) {
+  const r = board.map(c => c >> 2), su = board.map(c => c & 3); let t = 0;
+  if (new Set(r).size < r.length) t++;
+  if (Math.max(...[0, 1, 2, 3].map(x => su.filter(y => y === x).length)) >= 3) t++;
+  if (straightPossible(r)) t++;
+  return Math.min(t, 2);
+}
+const cat = cs => Math.floor(evaluate(cs) / 16 ** 5);
+function features(hole, board) {
+  const thr = threat(board), scare = board.length > 3 && thr > threat(board.slice(0, -1)) ? 1 : 0;
+  return [thr, scare, cat(hole.concat(board)) > cat(board) ? 1 : 0];
+}
+const decode = b => [Math.floor((b >> 2) / 3), (b >> 2) % 3, (b >> 1) & 1, b & 1];
+function* neighbours(street, b) {
+  if (street === 0) { for (let d = 1; d < 169; d++) { yield b - d; yield b + d; } return; }
+  const [e, thr, sc, imp] = decode(b);
+  for (let d = 1; d < NEQ; d++) for (const e2 of [e - d, e + d]) if (e2 >= 0 && e2 < NEQ) yield ((e2 * 3 + thr) * 2 + sc) * 2 + imp;
+}
+function className(c) { const r = Math.floor(c / 13), k = c % 13; return r === k ? RANKS[r] + RANKS[r] : r > k ? RANKS[r] + RANKS[k] + "s" : RANKS[k] + RANKS[r] + "o"; }
+
+// ---- game rules (port of game.py) ----
+const initial = () => ({ street: 0, hist: "", c: [SB, BB], p: 0, raises: 0, acted: 0 });
+const toCall = s => s.c[1 - s.p] - s.c[s.p];
+const raiseAdd = (s, f) => { const tc = toCall(s); return tc + Math.floor((s.c[0] + s.c[1] + tc) * f); };
+function legal(s) {
+  const tc = toCall(s), stack = STACK - s.c[s.p], acts = [];
+  if (tc > 0) acts.push("f");
+  acts.push("c");
+  if (stack > tc) {
+    if (s.raises < CAP) for (const [a, f] of [["h", .5], ["p", 1]]) { const add = raiseAdd(s, f); if (s.c[s.p] + add < STACK && add - tc >= BB) acts.push(a); }
+    acts.push("a");
+  }
+  return acts;
+}
+function amount(s, a) {
+  if (a === "f") return 0;
+  if (a === "c") return Math.min(toCall(s), STACK - s.c[s.p]);
+  if (a === "h") return raiseAdd(s, .5);
+  if (a === "p") return raiseAdd(s, 1);
+  return STACK - s.c[s.p];
+}
+function apply(s, a) {
+  if (a === "f") return { term: "F", folder: s.p, c: s.c.slice() };
+  const c = s.c.slice(); c[s.p] += amount(s, a);
+  const raises = s.raises + (a !== "c" ? 1 : 0), hist = s.hist + a, acted = s.acted + 1;
+  if (a === "c" && c[0] === c[1] && acted >= 2) {
+    if (s.street === 3 || c[0] === STACK) return { term: "S", c };
+    return { street: s.street + 1, hist: hist + "/", c, p: 1, raises: 0, acted: 0 };
+  }
+  return { street: s.street, hist, c, p: 1 - s.p, raises, acted };
+}
+const utility = (s, pl, sd) => s.term === "F" ? (pl === s.folder ? -s.c[pl] : s.c[s.folder]) : (pl === 0 ? sd * s.c[0] : -sd * s.c[0]);
+
+// ---- bot (port of play.py) ----
+function botBucket(h, street) {
+  const hole = h.holes[h.bot];
+  if (street === 0) return preflopClass(hole);
+  if (h.buckets[street] == null) {
+    const eq = equity(hole, h.board.slice(0, BOARD_LEN[street]), 1500);
+    const e = TH[street - 1].filter(t => t <= eq).length, [thr, sc, imp] = features(hole, h.board.slice(0, BOARD_LEN[street]));
+    h.buckets[street] = ((e * 3 + thr) * 2 + sc) * 2 + imp;
+  }
+  return h.buckets[street];
+}
+function botPolicy(h, s) {
+  const acts = legal(s), b = botBucket(h, s.street);
+  let e = STRAT[`${s.street}.${b}|${s.hist}`];
+  for (const nb of neighbours(s.street, b)) { if (e) break; e = STRAT[`${s.street}.${nb}|${s.hist}`]; }
+  if (!e || e.length !== acts.length) return { acts, probs: acts.map(() => 1 / acts.length), bucket: b };
+  const sum = e.reduce((x, y) => x + y, 0), probs = e.map(x => x / sum);
+  let human = false;
+  if (st.opt.human && s.street > 0 && acts.includes("f") && s.c[1 - s.p] === STACK) {
+    const [, thr, , imp] = decode(b);
+    if (thr && !imp) { const ci = acts.indexOf("c"), fi = acts.indexOf("f"), m = probs[ci] * (1 - PRIOR); probs[ci] -= m; probs[fi] += m; human = true; }
+  }
+  return { acts, probs, bucket: b, human };
+}
+
+// ---- labels ----
+const fmt = c => `<div class="card deal${(c & 3) === 1 || (c & 3) === 2 ? " red" : ""}"><small>${SUITS[c & 3]}</small>${RANKS[c >> 2].replace("T", "10")}</div>`;
+const cardTxt = c => RANKS[c >> 2].replace("T", "10") + SUITS[c & 3];
+const sign = x => (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+function label(h, s, a) {
+  const tc = toCall(s), add = amount(s, a), size = a === "h" ? " · ½ Pot" : " · Pot";
+  if (a === "f") return "Fold";
+  if (a === "c") return tc === 0 ? "Check" : `Call ${add}`;
+  if (a === "a") return `All-in ${add}`;
+  if (tc === 0 && s.street > 0) return `Bet ${add}${size}`;
+  return `Raise auf ${s.c[s.p] + add - h.base}${size}`;
+}
+const NAMES = { f: "Fold", c: "Check/Call", h: "½ Pot", p: "Pot", a: "All-in" };
+
+// ---- state ----
+let st = { stats: { hands: 0, chips: 0, curve: [0] }, hand: null, opt: { cards: false, live: false, human: true } };
+let busy = false;
+
+function newHand() {
+  const d = [...Array(52).keys()], r = new Uint32Array(52); crypto.getRandomValues(r);
+  for (let i = 51; i > 0; i--) { const j = r[i] % (i + 1); [d[i], d[j]] = [d[j], d[i]]; }
+  const holes = [d.slice(0, 2), d.slice(2, 4)], board = d.slice(4, 9);
+  const v0 = evaluate(holes[0].concat(board)), v1 = evaluate(holes[1].concat(board));
+  st.stats.hands++;
+  st.hand = { holes, board, bot: st.stats.hands % 2, sd: v0 > v1 ? 1 : v0 < v1 ? -1 : 0, s: initial(), base: 0,
+    say: ["", ""], log: [], dec: [], buckets: {}, lastStreet: 0, scored: false };
+  render(); botTurn();
+}
+function act(a) {
+  const h = st.hand; if (!h || h.s.term || h.s.p === h.bot || busy) return;
+  if (!legal(h.s).includes(a)) return;
+  step(h, a, 1 - h.bot); render(); botTurn();
+}
+function step(h, a, who) {
+  const s = h.s, txt = label(h, s, a);
+  h.say[who] = txt; h.lastStreet = s.street;
+  h.log.push(`${STREETS[s.street]}: ${who === h.bot ? "Bot" : "Du"} ${txt}`);
+  h.s = apply(s, a);
+  if (!h.s.term && h.s.street !== s.street) {
+    h.base = h.s.c[0]; h.say = ["", ""];
+    h.log.push(`${STREETS[h.s.street]}: ${h.board.slice(0, BOARD_LEN[h.s.street]).map(cardTxt).join(" ")}`);
+  }
+  if (h.s.term && !h.scored) {
+    h.scored = true; const won = utility(h.s, 1 - h.bot, h.sd);
+    st.stats.chips += won; st.stats.curve.push(st.stats.chips / BB); h.won = won;
+  }
+}
+function botTurn() {
+  const h = st.hand; if (!h || h.s.term || h.s.p !== h.bot) return;
+  busy = true; render();
+  setTimeout(() => {
+    const pol = botPolicy(h, h.s);
+    let x = Math.random(), i = 0; while (i < pol.acts.length - 1 && (x -= pol.probs[i]) > 0) i++;
+    h.dec.push({ street: h.s.street, bucket: pol.bucket, acts: pol.acts, probs: pol.probs, pick: i, human: pol.human });
+    step(h, pol.acts[i], h.bot); busy = false; render(); botTurn();
+  }, 650);
+}
+
+// ---- render ----
+function render() {
+  const h = st.hand; save();
+  if (!h) return;
+  const s = h.s, you = 1 - h.bot, done = !!s.term, c = s.c;
+  const street = done ? (s.term === "S" ? 3 : h.lastStreet) : s.street;
+  const showBot = done && s.term === "S" || st.opt.cards;
+  $("botCards").innerHTML = showBot ? h.holes[h.bot].map(fmt).join("") : '<div class="card back"></div><div class="card back"></div>';
+  $("youCards").innerHTML = h.holes[you].map(fmt).join("");
+  $("board").innerHTML = h.board.map((x, i) => i < BOARD_LEN[street] ? fmt(x) : '<div class="card slot"></div>').join("");
+  $("botDisc").textContent = h.bot === 0 ? "SB" : "BB"; $("botDisc").className = "disc" + (h.bot === 1 ? " bb" : "");
+  $("youDisc").textContent = you === 0 ? "SB" : "BB"; $("youDisc").className = "disc" + (you === 1 ? " bb" : "");
+  $("botStack").textContent = `${STACK - c[h.bot]} Chips`; $("youStack").textContent = `${STACK - c[you]} Chips`;
+  $("botSay").textContent = h.say[h.bot]; $("youSay").textContent = h.say[you];
+  $("pot").textContent = `Pot ${c[0] + c[1]}`;
+  let msg;
+  if (!done) msg = s.p === you ? `Du bist dran. ${toCall(s) ? `Der Call kostet ${toCall(s)}.` : "Du kannst checken."}` : "Bot überlegt …";
+  else {
+    const w = h.won, n = Math.abs(w), bot = handName(h.holes[h.bot].concat(h.board)), me = handName(h.holes[you].concat(h.board));
+    const cls = w > 0 ? "w" : w < 0 ? "l" : "";
+    if (s.term === "F") msg = s.folder === h.bot ? `Bot foldet. <span class="${cls}">Du gewinnst ${n} Chips.</span>` : `Du foldest. <span class="${cls}">Du verlierst ${n} Chips.</span>`;
+    else if (w > 0) msg = `Du gewinnst. Du: ${me} · Bot: ${bot}. <span class="w">+${n} Chips.</span>`;
+    else if (w < 0) msg = `Bot gewinnt. Bot: ${bot} · Du: ${me}. <span class="l">−${n} Chips.</span>`;
+    else msg = `Split-Pot. Beide: ${me}.`;
+  }
+  $("status").innerHTML = msg;
+  $("actions").innerHTML = done
+    ? `<button class="primary" data-a="n">Nächste Hand<kbd>N</kbd></button>`
+    : s.p === you ? legal(s).map(a => `<button data-a="${a}" class="${a === "a" ? "allin" : ""}">${label(h, s, a)}<kbd>${a.toUpperCase()}</kbd></button>`).join("") : "";
+  // stats
+  const S = st.stats, played = S.curve.length - 1;
+  $("sHands").textContent = played; $("sBB").textContent = sign(S.chips / BB);
+  $("sRate").textContent = played >= 10 ? sign(100 * S.chips / BB / played) : "ab 10";
+  drawCurve();
+  // analysis
+  const decs = done || st.opt.live ? h.dec : [];
+  $("analysis").innerHTML = decs.length ? decs.map(d => `<div class="dec"><p><b>${STREETS[d.street]}</b> · ${describeBucket(d)}</p>${d.acts.map((a, i) => `<div class="bar${i === d.pick ? " pick" : ""}"><span>${NAMES[a]}${i === d.pick ? " ✓" : ""}</span><i><em style="width:${(100 * d.probs[i]).toFixed(1)}%"></em></i><span>${Math.round(100 * d.probs[i])} %</span></div>`).join("")}</div>`).join("")
+    : `<p class="empty">${h.dec.length && !done ? "Die Entscheidungen des Bots siehst du nach der Hand. Für sofortige Anzeige aktiviere den Testmodus." : "Nach jeder Hand siehst du hier, mit welcher Wahrscheinlichkeit der Bot jede Aktion gewählt hätte."}</p>`;
+  $("log").innerHTML = h.log.map(l => `<li>${l}</li>`).join("");
+}
+function describeBucket(d) {
+  if (!d.street) return `Starthand ${className(d.bucket)}`;
+  const [e, thr, sc, imp] = decode(d.bucket);
+  return `Stärke ${e + 1} von ${NEQ} · ${["Board harmlos", "Board gefährlich", "Board sehr gefährlich"][thr]}${sc ? " · Schreckkarte" : ""} · ${imp ? "eigene Karten zählen" : "nur das Board spielt"}${d.human ? " · Call gesenkt, weil ein All-in hier meist echt ist" : ""}`;
+}
+function drawCurve() {
+  const el = $("curve"), W = el.clientWidth, H = el.clientHeight, pts = st.stats.curve;
+  if (!W) return;
+  const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), span = hi - lo || 1, pad = 8;
+  const X = i => pad + (W - 2 * pad) * (pts.length > 1 ? i / (pts.length - 1) : 0), Y = v => pad + (H - 2 * pad) * (hi - v) / span;
+  const last = pts[pts.length - 1], col = last >= 0 ? "var(--win)" : "var(--loss)";
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${pad}" x2="${W - pad}" y1="${Y(0)}" y2="${Y(0)}" stroke="#ffffff33" stroke-dasharray="3 4"/>` +
+    (pts.length > 1 ? `<polyline fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" points="${pts.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ")}"/><circle cx="${X(pts.length - 1)}" cy="${Y(last)}" r="4" fill="${col}"/>` : `<text x="${W / 2}" y="${H / 2}" fill="#a9bdb2" font-size="14" text-anchor="middle">Dein Verlauf erscheint nach der ersten Hand</text>`) + `</svg>`;
+}
+const ro = new ResizeObserver(drawCurve); ro.observe($("curve"));
+
+function save() { try { localStorage.setItem("hu-bot", JSON.stringify({ stats: st.stats, opt: st.opt })); } catch (e) {} }
+
+// ---- events ----
+$("actions").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; b.dataset.a === "n" ? newHand() : act(b.dataset.a); });
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input") || e.metaKey || e.ctrlKey) return;
+  const k = e.key.toLowerCase(), h = st.hand;
+  if (h && h.s.term && (k === "n" || k === "enter")) newHand(); else if ("fchpa".includes(k) && k) act(k);
+});
+$("optCards").addEventListener("change", e => { st.opt.cards = e.target.checked; render(); });
+$("optLive").addEventListener("change", e => { st.opt.live = e.target.checked; render(); });
+$("optHuman").addEventListener("change", e => { st.opt.human = e.target.checked; save(); });
+$("resetArea").addEventListener("click", e => {
+  const a = e.target.closest("button")?.dataset.r ?? (e.target.id === "resetBtn" ? "ask" : null);
+  if (a === "ask") $("resetArea").innerHTML = `<div class="confirm">Bilanz wirklich zurücksetzen? <button class="danger" data-r="yes">Zurücksetzen</button><button data-r="no">Abbrechen</button></div>`;
+  if (a === "yes") { st.stats = { hands: st.stats.hands, chips: 0, curve: [0] }; }
+  if (a === "yes" || a === "no") { $("resetArea").innerHTML = `<button class="link" id="resetBtn">Bilanz zurücksetzen</button>`; render(); }
+});
+
+// ---- boot ----
+async function load() {
+  const res = await fetch("strategy.json");
+  if (!res.ok) throw new Error(res.status);
+  const reader = res.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length;
+    $("loadmsg").textContent = `Strategie wird geladen … ${(got / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`; }
+  const data = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+  STRAT = data.s; TH = data.thresholds; NEQ = data.n_eq ?? 12; PRIOR = data.human_prior ?? .35;
+  $("meta").textContent = `No-Limit Hold'em · 40 Chips Stack (20 BB) · Blinds 1/2 · Bot trainiert mit ${(data.iterations / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Mio. Iterationen`;
+}
+function start(saved) {
+  try { const s = JSON.parse(localStorage.getItem("hu-bot") || "null"); if (s) { st.stats = s.stats; st.opt = s.opt; } } catch (e) {}
+  if (saved && saved.stats) st = saved;
+  st.opt.human ??= true;
+  $("optCards").checked = st.opt.cards; $("optLive").checked = st.opt.live; $("optHuman").checked = st.opt.human;
+  load().then(() => {
+    $("loading").hidden = true; $("game").hidden = false;
+    if (st.hand && !st.hand.s.term) { render(); botTurn(); } else newHand();
+  }).catch(() => { $("loadmsg").textContent = "Strategie konnte nicht geladen werden. Die Datei strategy.json fehlt oder ist unvollständig. Lade die Seite neu."; });
+}
+window.claude?.hot?.snapshot?.(() => st);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
